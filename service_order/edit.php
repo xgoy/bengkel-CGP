@@ -63,7 +63,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $conn instanceof mysqli && $db_conn
 
             $current = db_select_one(
                 $conn,
-                'SELECT id_so, status, tgl_masuk, tgl_selesai FROM SERVICE_ORDER WHERE id_so = ? FOR UPDATE',
+                'SELECT id_so, status, odometer, tgl_masuk, tgl_selesai FROM SERVICE_ORDER WHERE id_so = ? FOR UPDATE',
                 's',
                 [$id_so]
             );
@@ -72,8 +72,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $conn instanceof mysqli && $db_conn
             }
 
             $cur_status = (string) $current['status'];
+            $cur_odometer = $current['odometer'] === null ? null : (int) $current['odometer'];
+            $odometer_locked = in_array($cur_status, ['Selesai', 'Diambil'], true);
             $cur_idx = (int) ($stage_index[$cur_status] ?? 0);
             $new_idx = (int) $stage_index[$new_status];
+
+            if ($odometer_locked && $odometer_param !== $cur_odometer) {
+                throw new RuntimeException(
+                    'Odometer tidak dapat diubah karena Service Order ' . $id_so . ' sudah berstatus ' . $cur_status . '.'
+                );
+            }
+            if ($odometer_locked) {
+                $odometer_param = $cur_odometer;
+            }
 
             if ($new_idx !== $cur_idx && $new_idx !== ($cur_idx + 1)) {
                 throw new RuntimeException(
@@ -525,6 +536,7 @@ if ($conn instanceof mysqli && $db_connection_error === null) {
 $cur_status = (string) ($so['status'] ?? 'Diterima');
 $cur_idx = (int) ($stage_index[$cur_status] ?? 0);
 $next_stage = $stages[$cur_idx + 1] ?? null;
+$odometer_locked = in_array($cur_status, ['Selesai', 'Diambil'], true);
 $needs_mechanic = ($next_stage === 'Dikerjakan' && $penugasan === []);
 $needs_invoice = ($next_stage === 'Diambil' && $invoice_so === null);
 
@@ -645,17 +657,23 @@ require_once dirname(__DIR__) . '/layout/header.php';
                             step="1"
                             value="<?= $so['odometer'] !== null ? h((string) $so['odometer']) : '' ?>"
                             placeholder="Contoh: 15000"
+                            <?= $odometer_locked ? 'readonly' : '' ?>
                         >
                         <p class="form-hint">
+                            <?php if ($odometer_locked): ?>
+                                Terkunci karena Service Order sudah berstatus <?= h($cur_status) ?>.
+                            <?php endif; ?>
                             <?= $so['tgl_selesai']
                                 ? 'Selesai tercatat: ' . h(format_tanggal_singkat($so['tgl_selesai'], true))
-                                : 'Waktu selesai akan diisi saat status menjadi Selesai.' ?>
+                                : 'Dapat dilengkapi selama pengerjaan; terkunci saat status Selesai. Waktu selesai diisi otomatis saat Selesai.' ?>
                         </p>
                     </div>
                 </div>
 
                 <div class="form-actions">
-                    <button type="submit" class="btn-primary" data-loading-text="Memperbarui...">Simpan Status &amp; Perubahan</button>
+                    <?php if ($next_stage !== null || !$odometer_locked): ?>
+                        <button type="submit" class="btn-primary" data-loading-text="Memperbarui...">Simpan Status &amp; Perubahan</button>
+                    <?php endif; ?>
                     <?php if ($needs_invoice): ?>
                         <a href="<?= h(app_url('invoice/index.php')) ?>" class="btn-outline-sm">Terbitkan Invoice</a>
                     <?php elseif ($invoice_so !== null): ?>
